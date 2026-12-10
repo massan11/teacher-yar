@@ -1,7 +1,12 @@
 """FastAPI backend + PWA static server + Bale bot host for TeacherYar."""
 
 import argparse
+import hashlib
+import hmac
+import json
 import mimetypes
+import re
+import secrets
 import socket
 import sys
 import threading
@@ -10,12 +15,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ai_service import (
     BUNDLE_DIR,
+    DATA_DIR,
     analyze_class_audio,
     generate_ai_flashcards,
     generate_ai_lesson,
@@ -52,6 +59,19 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="TeacherYar Smart Server", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class SyncPayload(BaseModel):
+    workspaceId: str
+    pin: str
+    updatedAt: str = ""
+    data: dict
 
 
 class CredentialsRequest(BaseModel):
@@ -181,6 +201,52 @@ def api_save_credentials(req: CredentialsRequest):
         "aiConfigured": bool(get_gemini_key()),
         "bale": get_bot_info(),
     }
+
+
+def _workspace_file(workspace_id: str) -> Path:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", workspace_id.strip().lower())
+    if len(clean) < 3:
+        raise HTTPException(status_code=400, detail="Workspace ID must be at least 3 characters (a-z, 0-9, -, _)")
+    ws_dir = DATA_DIR / "workspaces"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    return ws_dir / f"{clean}.json"
+
+
+def _hash_pin(salt: str, pin: str) -> str:
+    return hashlib.sha256(f"{salt}:{pin}".encode("utf-8")).hexdigest()
+
+
+@app.get("/api/sync")
+def api_sync_get(workspaceId: str = Query(...), x_sync_pin: str = Header("")):
+    ws_path = _workspace_file(workspaceId)
+    if not ws_path.exists():
+        return {"ok": True, "exists": False, "updatedAt": "", "data": None}
+    stored = json.loads(ws_path.read_text(encoding="utf-8"))
+    if not hmac.compare_digest(stored.get("pinHash", ""), _hash_pin(stored.get("salt", ""), x_sync_pin)):
+        raise HTTPException(status_code=401, detail="Invalid sync PIN")
+    return {"ok": True, "exists": True, "updatedAt": stored.get("updatedAt", ""), "data": stored.get("data")}
+
+
+@app.post("/api/sync")
+def api_sync_post(req: SyncPayload):
+    if len(req.pin.strip()) < 4:
+        raise HTTPException(status_code=400, detail="Sync PIN must be at least 4 characters")
+    ws_path = _workspace_file(req.workspaceId)
+    if ws_path.exists():
+        stored = json.loads(ws_path.read_text(encoding="utf-8"))
+        if not hmac.compare_digest(stored.get("pinHash", ""), _hash_pin(stored.get("salt", ""), req.pin)):
+            raise HTTPException(status_code=401, detail="Invalid sync PIN")
+        salt = stored["salt"]
+    else:
+        salt = secrets.token_hex(8)
+    record = {
+        "salt": salt,
+        "pinHash": _hash_pin(salt, req.pin),
+        "updatedAt": req.updatedAt,
+        "data": req.data,
+    }
+    ws_path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "updatedAt": req.updatedAt}
 
 
 # Serve PWA static files safely

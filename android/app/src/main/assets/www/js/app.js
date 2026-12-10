@@ -181,7 +181,27 @@ function openSettingsModal() {
       </div>
       <div class="field">
         <label>${t("serverBaleLabel")}</label>
-        <input class="input" id="setServerBale" type="password" dir="ltr" value="${escapeHtml(s.baleToken || "")}" placeholder="1023702304:..." />
+        <input class="input" id="setServerBale" type="password" dir="ltr" value="${escapeHtml(s.baleToken || "")}" placeholder="1234567890:ABC..." />
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
+      <h4 style="margin:0">☁️ ${t("syncTitle")}</h4>
+      <div class="field">
+        <label>${t("syncUrlLabel")}</label>
+        <input class="input" id="setSyncUrl" dir="ltr" value="${escapeHtml(s.syncUrl || "")}" placeholder="https://yourdomain.com" />
+      </div>
+      <div class="form-grid form-grid-2">
+        <div class="field">
+          <label>${t("syncIdLabel")}</label>
+          <input class="input" id="setSyncId" dir="ltr" value="${escapeHtml(s.syncId || "")}" placeholder="e.g. sara-teacher" />
+        </div>
+        <div class="field">
+          <label>${t("syncPinLabel")}</label>
+          <input class="input" id="setSyncPin" type="password" dir="ltr" value="${escapeHtml(s.syncPin || "")}" placeholder="••••" />
+        </div>
+      </div>
+      <div>
+        <button class="btn btn-sm btn-secondary" id="btnSyncNow">🔄 ${t("syncNowBtn")}</button>
       </div>
 
       <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
@@ -214,8 +234,7 @@ function openSettingsModal() {
     })
     .catch(() => {});
 
-  box.querySelector("#setCancel").onclick = close;
-  box.querySelector("#setSave").onclick = async () => {
+  const syncFromInputs = () => {
     const aiKey = box.querySelector("#setAiKey").value.trim();
     const baleTok = box.querySelector("#setServerBale").value.trim();
     let provider = box.querySelector("#setAiProvider").value;
@@ -227,8 +246,27 @@ function openSettingsModal() {
       currency: box.querySelector("#setCurrency").value.trim() || "تومان",
       aiProvider: provider,
       aiApiKey: aiKey,
-      baleToken: baleTok
+      baleToken: baleTok,
+      syncUrl: box.querySelector("#setSyncUrl").value.trim(),
+      syncId: box.querySelector("#setSyncId").value.trim(),
+      syncPin: box.querySelector("#setSyncPin").value.trim()
     });
+    return { aiKey, baleTok, provider };
+  };
+
+  box.querySelector("#btnSyncNow").onclick = async () => {
+    syncFromInputs();
+    try {
+      await store.pullSync(true);
+      showToast(t("syncSuccessToast"));
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  box.querySelector("#setCancel").onclick = close;
+  box.querySelector("#setSave").onclick = async () => {
+    const { aiKey, baleTok, provider } = syncFromInputs();
     if (aiKey || baleTok) {
       try {
         const res = await fetch("./api/settings/credentials", {
@@ -382,3 +420,4 @@ if ("serviceWorker" in navigator) {
 
 store.subscribe(() => renderApp());
 renderApp();
+store.pullSync(false).catch(() => {});

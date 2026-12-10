@@ -341,9 +341,11 @@ export function renderPlanner({ t, params, showToast }) {
 
   async function fetchServerVoiceData() {
     try {
+      const base = (store.state.settings.syncUrl || "").trim().replace(/\/+$/, "");
+      const hdrs = { "X-Sync-Pin": store.state.settings.syncPin || "" };
       const [histRes, chatsRes] = await Promise.all([
-        fetch("./api/voice-homeworks"),
-        fetch("./api/bale/chats")
+        fetch(`${base || "."}/api/voice-homeworks`, { headers: hdrs }),
+        fetch(`${base || "."}/api/bale/chats`, { headers: hdrs })
       ]);
       if (histRes.ok) {
         const h = await histRes.json();

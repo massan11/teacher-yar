@@ -108,7 +108,10 @@ export function renderReports({ t, params, showToast }) {
   }
 
   if (!baleLoaded) {
-    fetch("./api/bale/chats")
+    const base = (store.state.settings.syncUrl || "").trim().replace(/\/+$/, "");
+    fetch(`${base || "."}/api/bale/chats`, {
+      headers: { "X-Sync-Pin": store.state.settings.syncPin || "" }
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         baleLoaded = true;

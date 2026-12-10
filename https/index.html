@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d9488" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="description" content="تیچریار — دستیار جامع معلم زبان آنلاین کودکان (مدیریت شاگردان، ابزار بازی کلاس، طرح درس و گزارش والدین)" />
+  <title>تیچریار — دستیار معلم زبان کودکان</title>
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&family=Vazirmatn:wght@400;600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">🦉</div>
+        <div>
+          <div class="brand-title" id="brandTitle">تیچریار</div>
+          <div class="brand-sub" id="brandSub">دستیار معلم زبان کودکان</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btnLang" aria-label="Switch Language">EN</button>
+        <button class="icon-btn" id="btnSettings" aria-label="Settings">⚙️</button>
+      </div>
+    </header>
+
+    <nav class="bottom-nav" id="bottomNav" aria-label="Main Navigation"></nav>
+
+    <main class="main-content">
+      <div id="installBannerSlot"></div>
+      <div id="viewRoot"></div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true">
+    <div class="modal-sheet" id="modalSheet"></div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -90,6 +90,7 @@ export function getDefaultState() {
   const todayDay = getTodayWeekdayKey();
   return {
     version: 1,
+    updatedAt: "",
     settings: {
       lang: "fa",
       teacherName: "",
@@ -97,6 +98,9 @@ export function getDefaultState() {
       aiProvider: "gemini",
       aiApiKey: "",
       baleToken: "",
+      syncUrl: "",
+      syncId: "",
+      syncPin: "",
       soundEnabled: true
     },
     students: [
@@ -219,9 +223,103 @@ class Store {
     }
   }
 
-  save() {
+  save(skipSync = false) {
+    if (!skipSync) {
+      this.state.updatedAt = new Date().toISOString();
+    }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     this.notify();
+    if (!skipSync) {
+      this.schedulePushSync();
+    }
+  }
+
+  _getSyncBase() {
+    const u = (this.state.settings.syncUrl || "").trim().replace(/\/+$/, "");
+    return u ? `${u}/api/sync` : "./api/sync";
+  }
+
+  _buildSafeSyncData() {
+    const { aiApiKey, baleToken, syncPin, ...publicSettings } = this.state.settings || {};
+    return {
+      version: this.state.version,
+      settings: publicSettings,
+      students: this.state.students,
+      classes: this.state.classes,
+      flashcardDecks: this.state.flashcardDecks,
+      savedLessons: this.state.savedLessons,
+      localVoiceHistory: this.state.localVoiceHistory || [],
+      wheelItems: this.state.wheelItems
+    };
+  }
+
+  schedulePushSync() {
+    const { syncId, syncPin } = this.state.settings || {};
+    if (!syncId?.trim() || !syncPin?.trim()) return;
+    clearTimeout(this._syncTimer);
+    this._syncTimer = setTimeout(() => {
+      this.pushSync().catch(() => {});
+    }, 800);
+  }
+
+  async pushSync() {
+    const { syncId, syncPin } = this.state.settings || {};
+    if (!syncId?.trim() || !syncPin?.trim()) return false;
+    const res = await fetch(this._getSyncBase(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        workspaceId: syncId.trim(),
+        pin: syncPin.trim(),
+        updatedAt: this.state.updatedAt || new Date().toISOString(),
+        data: this._buildSafeSyncData()
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Sync error ${res.status}`);
+    }
+    return true;
+  }
+
+  async pullSync(force = false) {
+    const { syncId, syncPin } = this.state.settings || {};
+    if (!syncId?.trim() || !syncPin?.trim()) return false;
+    const url = `${this._getSyncBase()}?workspaceId=${encodeURIComponent(syncId.trim())}`;
+    const res = await fetch(url, {
+      headers: { "X-Sync-Pin": syncPin.trim() }
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || `Sync error ${res.status}`);
+    }
+    const body = await res.json();
+    if (!body?.exists || !body?.data) {
+      if (force) await this.pushSync();
+      return false;
+    }
+    if (force || !this.state.updatedAt || (body.updatedAt && body.updatedAt > this.state.updatedAt)) {
+      const localSecrets = {
+        aiApiKey: this.state.settings.aiApiKey,
+        baleToken: this.state.settings.baleToken,
+        syncUrl: this.state.settings.syncUrl,
+        syncId: this.state.settings.syncId,
+        syncPin: this.state.settings.syncPin
+      };
+      this.state = {
+        ...getDefaultState(),
+        ...body.data,
+        updatedAt: body.updatedAt || new Date().toISOString(),
+        settings: {
+          ...getDefaultState().settings,
+          ...(body.data.settings || {}),
+          ...localSecrets
+        }
+      };
+      this.save(true);
+      return true;
+    }
+    return false;
   }
 
   subscribe(fn) {
