@@ -238,6 +238,69 @@ Return strictly valid JSON with keys: title, esaPattern, engage, study, activate
   return { fallback: true, plan: buildOfflineLesson({ topic, ageGroup, duration, esaType }) };
 }
 
+async function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || "");
+      const idx = res.indexOf(",");
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function analyzeAudioDirectWithGemini({ blob, filename, studentName, ageGroup, extraContext }) {
+  const apiKey = (store.state.settings.aiApiKey || "").trim();
+  if (!apiKey) {
+    throw new Error("کلید Gemini در تنظیمات (⚙️) وارد نشده یا سرور تیچریار بسته است.");
+  }
+  const b64 = await blobToBase64(blob);
+  const mime = blob.type || (filename.endsWith(".mp3") ? "audio/mpeg" : filename.endsWith(".wav") ? "audio/wav" : "audio/ogg");
+  const prompt = `You are an expert assistant for an Iranian online English teacher who teaches kids (ages ${ageGroup}) using the ESA (Engage - Study - Activate) methodology. Student: ${studentName || "-"}. Note: ${extraContext || "-"}.
+Listen to this class audio (English/Persian) and return STRICTLY valid JSON:
+{
+  "summaryFa": "خلاصه کوتاه جلسه به فارسی",
+  "topicsCovered": "موضوعات کار شده",
+  "esaNotes": "ارزیابی مراحل ESA به فارسی",
+  "vocabulary": [{"word": "Lion", "meaning": "شیر", "emoji": "🦁", "phonetic": "/ˈlaɪ.ən/"}],
+  "mistakesOrFocus": "نکات تمرینی مرحله Study به فارسی",
+  "homeworkKids": "تکلیف خلاقانه مرحله Activate برای کودک به فارسی همراه مثال انگلیسی",
+  "parentMessageFa": "پیام آماده فارسی برای والدین",
+  "parentMessageEn": "Warm concise parent message in English"
+}`;
+
+  const res = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { inlineData: { mimeType: mime, data: b64 } },
+              { text: prompt }
+            ]
+          }
+        ],
+        generationConfig: { responseMimeType: "application/json" }
+      })
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Gemini error ${res.status}: ${errText.slice(0, 120)}`);
+  }
+  const data = await res.json();
+  const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+  return JSON.parse(raw);
+}
+
 const plannerState = {
   subTab: "voice",
   ageGroup: "5-7",
@@ -322,6 +385,12 @@ export function renderPlanner({ t, params, showToast }) {
     else renderLessonPlanner(body);
   }
 
+  function getCombinedHistory() {
+    const serverIds = new Set(plannerState.voiceHistory.map((x) => x.id));
+    const localOnly = (store.state.localVoiceHistory || []).filter((x) => !serverIds.has(x.id));
+    return [...plannerState.voiceHistory, ...localOnly];
+  }
+
   function renderVoiceStudio(root) {
     const students = store.state.students;
     const activeStu = students.find((s) => s.id === plannerState.voiceStudentId);
@@ -331,6 +400,7 @@ export function renderPlanner({ t, params, showToast }) {
       : plannerState.recordedBlob
       ? "recorded-class.webm"
       : "";
+    const allHistory = getCombinedHistory();
 
     root.innerHTML = `
       <div class="card" style="margin-bottom:14px">
@@ -384,7 +454,7 @@ export function renderPlanner({ t, params, showToast }) {
       </div>
 
       <div class="section-header">
-        <h3 class="section-title">🎧 ${t("voiceHistoryTitle")} (${plannerState.voiceHistory.length})</h3>
+        <h3 class="section-title">🎧 ${t("voiceHistoryTitle")} (${allHistory.length})</h3>
         <button class="btn btn-sm btn-soft" id="btnRefreshVoice">🔄 ${t("refreshList")}</button>
       </div>
       <div class="stack" id="voiceHistoryList"></div>
@@ -441,29 +511,49 @@ export function renderPlanner({ t, params, showToast }) {
     root.querySelector("#btnAnalyzeVoice").onclick = async () => {
       const audioBlob = plannerState.selectedFile || plannerState.recordedBlob;
       if (!audioBlob) return;
+      const filename = plannerState.selectedFile ? plannerState.selectedFile.name : "class-recording.webm";
       plannerState.analyzingVoice = true;
       render();
       try {
-        const fd = new FormData();
-        fd.append(
-          "file",
-          audioBlob,
-          plannerState.selectedFile ? plannerState.selectedFile.name : "class-recording.webm"
-        );
-        fd.append("studentName", activeStu?.name || "");
-        fd.append("ageGroup", String(activeStu?.age || "5-12"));
-        fd.append("extraContext", plannerState.voiceExtra);
-        fd.append("sendToBaleChatId", plannerState.sendToBaleChatId);
+        let analyzedResult = null;
+        let baleSent = false;
 
-        const res = await fetch("./api/ai/analyze-audio", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Audio analysis failed");
-        if (data.result) {
-          plannerState.voiceHistory.unshift(data.result);
+        try {
+          const fd = new FormData();
+          fd.append("file", audioBlob, filename);
+          fd.append("studentName", activeStu?.name || "");
+          fd.append("ageGroup", String(activeStu?.age || "5-12"));
+          fd.append("extraContext", plannerState.voiceExtra);
+          fd.append("sendToBaleChatId", plannerState.sendToBaleChatId);
+
+          const res = await fetch("./api/ai/analyze-audio", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Server error");
+          analyzedResult = data.result;
+          baleSent = Boolean(data.baleSent);
+        } catch (serverErr) {
+          // Fallback directly to Gemini API from browser/mobile (works even without PC server!)
+          const direct = await analyzeAudioDirectWithGemini({
+            blob: audioBlob,
+            filename,
+            studentName: activeStu?.name || "",
+            ageGroup: String(activeStu?.age || "5-12"),
+            extraContext: plannerState.voiceExtra
+          });
+          analyzedResult = store.saveLocalVoice({
+            source: "mobile",
+            studentName: activeStu?.name || "کلاس زبان",
+            filename,
+            ...direct
+          });
+        }
+
+        if (analyzedResult && !plannerState.voiceHistory.some((x) => x.id === analyzedResult.id)) {
+          plannerState.voiceHistory.unshift(analyzedResult);
         }
         plannerState.selectedFile = null;
         plannerState.recordedBlob = null;
-        if (data.baleSent) showToast(t("baleSentToast"));
+        if (baleSent) showToast(t("baleSentToast"));
       } catch (err) {
         showToast(err.message || "Error");
       } finally {
@@ -475,12 +565,12 @@ export function renderPlanner({ t, params, showToast }) {
     root.querySelector("#btnRefreshVoice").onclick = fetchServerVoiceData;
 
     const listEl = root.querySelector("#voiceHistoryList");
-    if (plannerState.voiceHistory.length === 0) {
+    if (allHistory.length === 0) {
       listEl.innerHTML = `<div class="card" style="color:var(--text-muted)">${t("noVoiceHistory")}</div>`;
       return;
     }
 
-    plannerState.voiceHistory.forEach((item) => {
+    allHistory.forEach((item) => {
       const card = document.createElement("div");
       card.className = "card stack";
       const vocab = Array.isArray(item.vocabulary) ? item.vocabulary : [];

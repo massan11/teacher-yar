@@ -144,6 +144,15 @@ def main():
         server.should_exit = True
         root.destroy()
 
+    def confirm_close():
+        if messagebox.askyesno(
+            "تیچریار",
+            "با بستن این پنجره، سرور هوشمند و اتصال گوشی متوقف می‌شود.\nآیا مطمئن هستید؟",
+        ):
+            on_exit()
+        else:
+            root.iconify()
+
     tk.Button(
         root,
         text="خروج و بستن سرور",
@@ -157,7 +166,8 @@ def main():
         command=on_exit,
     ).pack(pady=(12, 8))
 
-    root.protocol("WM_DELETE_WINDOW", on_exit)
+    root.protocol("WM_DELETE_WINDOW", confirm_close)
+    root.after(900, root.iconify)
     root.mainloop()
 
 

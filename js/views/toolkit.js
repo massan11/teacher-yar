@@ -490,14 +490,37 @@ export function renderToolkit({ t, params, showToast, openModal }) {
       genBtn.disabled = true;
       genBtn.textContent = "⏳ ...";
       try {
-        const res = await fetch("./api/ai/flashcards", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ topic, count: 8 })
-        });
-        const data = await res.json();
-        if (!res.ok || !data?.deck) throw new Error(data.detail || "AI Deck error");
-        const created = store.addDeck(data.deck);
+        let deck = null;
+        try {
+          const res = await fetch("./api/ai/flashcards", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ topic, count: 8 })
+          });
+          const data = await res.json();
+          if (res.ok && data?.deck) deck = data.deck;
+        } catch {
+          // Server unreachable; try direct Gemini API below
+        }
+        if (!deck) {
+          const apiKey = (store.state.settings.aiApiKey || "").trim();
+          if (!apiKey) throw new Error(t("aiNotConfigured"));
+          const gRes = await fetch(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: `Create 8 kid-friendly English flashcards for topic: "${topic}". Return strictly valid JSON: {"titleFa":"عنوان فارسی","titleEn":"${topic}","emoji":"📘","cards":[{"word":"Apple","meaning":"سیب","emoji":"🍎","phonetic":"/ˈæp.əl/"}]}` }] }],
+                generationConfig: { responseMimeType: "application/json" }
+              })
+            }
+          );
+          if (!gRes.ok) throw new Error(`Gemini error ${gRes.status}`);
+          const gData = await gRes.json();
+          deck = JSON.parse(gData?.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
+        }
+        const created = store.addDeck(deck);
         uiState.activeDeckId = created.id;
         uiState.cardIndex = 0;
         uiState.isFlipped = false;

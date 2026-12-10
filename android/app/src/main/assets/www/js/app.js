@@ -163,29 +163,25 @@ function openSettingsModal() {
       </div>
 
       <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
-      <h4 style="margin:0">${t("aiSettingsTitle")}</h4>
+      <div class="row-between">
+        <h4 style="margin:0">🔐 ${t("serverKeysTitle")}</h4>
+        <div id="setLiveStatus" class="row-wrap"></div>
+      </div>
       <div class="field">
         <label>${t("aiProviderLabel")}</label>
         <select class="select" id="setAiProvider">
-          <option value="none" ${s.aiProvider === "none" ? "selected" : ""}>${t("aiProviderNone")}</option>
-          <option value="gemini" ${s.aiProvider === "gemini" ? "selected" : ""}>${t("aiProviderGemini")}</option>
+          <option value="gemini" ${s.aiProvider !== "openai" && s.aiProvider !== "none" ? "selected" : ""}>${t("aiProviderGemini")}</option>
           <option value="openai" ${s.aiProvider === "openai" ? "selected" : ""}>${t("aiProviderOpenAI")}</option>
+          <option value="none" ${s.aiProvider === "none" ? "selected" : ""}>${t("aiProviderNone")}</option>
         </select>
       </div>
       <div class="field">
         <label>${t("aiKeyLabel")}</label>
-        <input class="input" id="setAiKey" type="password" dir="ltr" value="${escapeHtml(s.aiApiKey || "")}" placeholder="AIza... / sk-..." />
-      </div>
-
-      <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
-      <h4 style="margin:0">🔐 ${t("serverKeysTitle")}</h4>
-      <div class="field">
-        <label>${t("serverGeminiLabel")}</label>
-        <input class="input" id="setServerGemini" type="password" dir="ltr" placeholder="AQ...." />
+        <input class="input" id="setAiKey" type="password" dir="ltr" value="${escapeHtml(s.aiApiKey || "")}" placeholder="AQ.... / AIza..." />
       </div>
       <div class="field">
         <label>${t("serverBaleLabel")}</label>
-        <input class="input" id="setServerBale" type="password" dir="ltr" placeholder="1023702304:..." />
+        <input class="input" id="setServerBale" type="password" dir="ltr" value="${escapeHtml(s.baleToken || "")}" placeholder="1023702304:..." />
       </div>
 
       <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
@@ -206,26 +202,46 @@ function openSettingsModal() {
   `;
 
   const close = openModal(box);
+  fetch("./api/status")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((st) => {
+      const slot = box.querySelector("#setLiveStatus");
+      if (!slot || !st) return;
+      slot.innerHTML = `
+        <span class="badge ${st.aiConfigured ? "badge-green" : "badge-coral"}">AI: ${st.aiConfigured ? "✓" : "✕"}</span>
+        <span class="badge ${st.bale?.ok ? "badge-green" : "badge-amber"}">Bale: ${st.bale?.ok ? "✓" : "✕"}</span>
+      `;
+    })
+    .catch(() => {});
+
   box.querySelector("#setCancel").onclick = close;
   box.querySelector("#setSave").onclick = async () => {
+    const aiKey = box.querySelector("#setAiKey").value.trim();
+    const baleTok = box.querySelector("#setServerBale").value.trim();
+    let provider = box.querySelector("#setAiProvider").value;
+    if (aiKey && provider === "none") {
+      provider = aiKey.startsWith("sk-") ? "openai" : "gemini";
+    }
     store.updateSettings({
       teacherName: box.querySelector("#setTeacher").value.trim(),
       currency: box.querySelector("#setCurrency").value.trim() || "تومان",
-      aiProvider: box.querySelector("#setAiProvider").value,
-      aiApiKey: box.querySelector("#setAiKey").value.trim()
+      aiProvider: provider,
+      aiApiKey: aiKey,
+      baleToken: baleTok
     });
-    const srvGemini = box.querySelector("#setServerGemini").value.trim();
-    const srvBale = box.querySelector("#setServerBale").value.trim();
-    if (srvGemini || srvBale) {
+    if (aiKey || baleTok) {
       try {
         const res = await fetch("./api/settings/credentials", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ geminiKey: srvGemini, baleToken: srvBale })
+          body: JSON.stringify({
+            geminiKey: provider === "gemini" ? aiKey : "",
+            baleToken: baleTok
+          })
         });
         if (res.ok) showToast(t("serverKeysSavedToast"));
       } catch {
-        // Ignore if running in static/offline mode
+        // Standalone mobile / offline mode: key is still saved in localStorage
       }
     }
     close();

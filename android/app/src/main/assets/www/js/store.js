@@ -94,8 +94,9 @@ export function getDefaultState() {
       lang: "fa",
       teacherName: "",
       currency: "تومان",
-      aiProvider: "none",
+      aiProvider: "gemini",
       aiApiKey: "",
+      baleToken: "",
       soundEnabled: true
     },
     students: [
@@ -176,6 +177,7 @@ export function getDefaultState() {
     ],
     flashcardDecks: JSON.parse(JSON.stringify(DEFAULT_FLASHCARD_DECKS)),
     savedLessons: [],
+    localVoiceHistory: [],
     wheelItems: [
       "🦁 Name 3 Animals",
       "⭐ +2 Bonus Stars!",
@@ -364,6 +366,21 @@ class Store {
   deleteLesson(id) {
     this.state.savedLessons = this.state.savedLessons.filter((l) => l.id !== id);
     this.save();
+  }
+
+  saveLocalVoice(entry) {
+    if (!Array.isArray(this.state.localVoiceHistory)) {
+      this.state.localVoiceHistory = [];
+    }
+    const created = {
+      id: this.uid("vh"),
+      createdAt: new Date().toISOString().slice(0, 19),
+      ...entry
+    };
+    this.state.localVoiceHistory.unshift(created);
+    this.state.localVoiceHistory = this.state.localVoiceHistory.slice(0, 30);
+    this.save();
+    return created;
   }
 
   // Export / Import / Reset

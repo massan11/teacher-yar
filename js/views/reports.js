@@ -316,13 +316,27 @@ export function renderReports({ t, params, showToast }) {
         return;
       }
       try {
-        const res = await fetch("./api/bale/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chatId: targetChat, text: previewEl.value })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Bale send error");
+        let sent = false;
+        try {
+          const res = await fetch("./api/bale/send", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chatId: targetChat, text: previewEl.value })
+          });
+          if (res.ok) sent = true;
+        } catch {
+          // Try direct Bale API fallback if token is set in Settings
+        }
+        if (!sent) {
+          const tok = (store.state.settings.baleToken || "").trim();
+          if (!tok) throw new Error("توکن بله در تنظیمات وارد نشده یا سرور بسته است.");
+          const bRes = await fetch(`https://tapi.bale.ai/bot${tok}/sendMessage`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chat_id: targetChat, text: previewEl.value })
+          });
+          if (!bRes.ok) throw new Error("Bale send error");
+        }
         showToast(t("baleSentToast"));
       } catch (err) {
         showToast(err.message);
