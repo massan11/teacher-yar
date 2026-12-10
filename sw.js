@@ -1,4 +1,4 @@
-const CACHE_NAME = "teacheryar-cache-v4";
+const CACHE_NAME = "teacheryar-cache-v5";
 const APP_ASSETS = [
   "./",
   "./index.html",

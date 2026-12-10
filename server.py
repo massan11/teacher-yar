@@ -3,6 +3,8 @@
 import argparse
 import mimetypes
 import socket
+import sys
+import threading
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,12 +15,14 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ai_service import (
+    BUNDLE_DIR,
     analyze_class_audio,
     generate_ai_flashcards,
     generate_ai_lesson,
     get_gemini_key,
     get_gemini_model,
     list_voice_homeworks,
+    save_credentials,
     save_voice_homework_record,
 )
 from bale_bot import (
@@ -28,25 +32,31 @@ from bale_bot import (
     start_bale_bot_thread,
 )
 
-BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BUNDLE_DIR
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("application/javascript", ".js")
 
 _STOP_EVENT = None
+_BOT_THREAD = None
 _START_BOT = True
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _STOP_EVENT
+    global _STOP_EVENT, _BOT_THREAD
     if _START_BOT:
-        _, _STOP_EVENT = start_bale_bot_thread()
+        _BOT_THREAD, _STOP_EVENT = start_bale_bot_thread()
     yield
     if _STOP_EVENT is not None:
         _STOP_EVENT.set()
 
 
 app = FastAPI(title="TeacherYar Smart Server", lifespan=lifespan)
+
+
+class CredentialsRequest(BaseModel):
+    geminiKey: str = ""
+    baleToken: str = ""
 
 
 class LessonRequest(BaseModel):
@@ -160,19 +170,40 @@ def api_bale_send(req: BaleSendRequest):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.post("/api/settings/credentials")
+def api_save_credentials(req: CredentialsRequest):
+    global _STOP_EVENT, _BOT_THREAD
+    save_credentials(req.geminiKey, req.baleToken)
+    if req.baleToken.strip() and (_BOT_THREAD is None or not _BOT_THREAD.is_alive()):
+        _BOT_THREAD, _STOP_EVENT = start_bale_bot_thread()
+    return {
+        "ok": True,
+        "aiConfigured": bool(get_gemini_key()),
+        "bale": get_bot_info(),
+    }
+
+
 # Serve PWA static files safely
 @app.get("/{file_path:path}")
 def serve_pwa(file_path: str):
     rel = file_path or "index.html"
-    target = (BASE_DIR / rel).resolve()
-    if not str(target).startswith(str(BASE_DIR)) or not target.is_file():
+    target = (STATIC_DIR / rel).resolve()
+    if not str(target).startswith(str(STATIC_DIR)) or not target.is_file():
         if rel == "index.html":
             raise HTTPException(status_code=404, detail="index.html not found")
         raise HTTPException(status_code=404, detail="Not found")
 
     # Never serve private server/env files via static route
-    blocked_names = {".env", ".env.example", "server.py", "ai_service.py", "bale_bot.py", "run_server.py"}
-    if target.name in blocked_names or "data" in target.relative_to(BASE_DIR).parts:
+    blocked_names = {
+        ".env",
+        ".env.example",
+        "server.py",
+        "ai_service.py",
+        "bale_bot.py",
+        "run_server.py",
+        "desktop_app.py",
+    }
+    if target.name in blocked_names or "data" in target.relative_to(STATIC_DIR).parts:
         raise HTTPException(status_code=404, detail="Not found")
 
     media_type = mimetypes.guess_type(str(target))[0]
@@ -190,6 +221,16 @@ def get_local_ip() -> str:
             return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"
+
+
+def start_uvicorn_background(port: int = 8080):
+    """Run Uvicorn in a daemon thread (used by the Windows desktop launcher)."""
+    log_cfg = None if sys.stdout is None else uvicorn.config.LOGGING_CONFIG
+    config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", log_config=log_cfg)
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True, name="teacheryar-uvicorn")
+    thread.start()
+    return server, thread
 
 
 def main():

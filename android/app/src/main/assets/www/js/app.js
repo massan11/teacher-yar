@@ -178,6 +178,17 @@ function openSettingsModal() {
       </div>
 
       <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
+      <h4 style="margin:0">🔐 ${t("serverKeysTitle")}</h4>
+      <div class="field">
+        <label>${t("serverGeminiLabel")}</label>
+        <input class="input" id="setServerGemini" type="password" dir="ltr" placeholder="AQ...." />
+      </div>
+      <div class="field">
+        <label>${t("serverBaleLabel")}</label>
+        <input class="input" id="setServerBale" type="password" dir="ltr" placeholder="1023702304:..." />
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:6px 0" />
       <h4 style="margin:0">${t("backupTitle")}</h4>
       <div class="row-wrap">
         <button class="btn btn-sm btn-primary" id="btnExportJson">⬇️ ${t("exportBackup")}</button>
@@ -196,13 +207,27 @@ function openSettingsModal() {
 
   const close = openModal(box);
   box.querySelector("#setCancel").onclick = close;
-  box.querySelector("#setSave").onclick = () => {
+  box.querySelector("#setSave").onclick = async () => {
     store.updateSettings({
       teacherName: box.querySelector("#setTeacher").value.trim(),
       currency: box.querySelector("#setCurrency").value.trim() || "تومان",
       aiProvider: box.querySelector("#setAiProvider").value,
       aiApiKey: box.querySelector("#setAiKey").value.trim()
     });
+    const srvGemini = box.querySelector("#setServerGemini").value.trim();
+    const srvBale = box.querySelector("#setServerBale").value.trim();
+    if (srvGemini || srvBale) {
+      try {
+        const res = await fetch("./api/settings/credentials", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ geminiKey: srvGemini, baleToken: srvBale })
+        });
+        if (res.ok) showToast(t("serverKeysSavedToast"));
+      } catch {
+        // Ignore if running in static/offline mode
+      }
+    }
     close();
   };
 

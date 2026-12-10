@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 import threading
 from datetime import datetime
@@ -10,23 +11,64 @@ from pathlib import Path
 from google import genai
 from google.genai import types
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+IS_FROZEN = getattr(sys, "frozen", False)
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
+
+if IS_FROZEN:
+    APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TeacherYar"
+else:
+    APP_DATA_DIR = BASE_DIR
+
+DATA_DIR = APP_DATA_DIR / "data"
 HISTORY_FILE = DATA_DIR / "voice_homeworks.json"
 _HISTORY_LOCK = threading.Lock()
 
 
+def _resolve_env_path() -> Path:
+    local_env = BASE_DIR / ".env"
+    if local_env.exists():
+        return local_env
+    return APP_DATA_DIR / ".env"
+
+
 def load_env():
     """Load key=value pairs from .env if not already set in os.environ."""
-    env_path = BASE_DIR / ".env"
-    if not env_path.exists():
-        return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+    for candidate in [BASE_DIR / ".env", APP_DATA_DIR / ".env"]:
+        if not candidate.exists():
             continue
-        k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip())
+        for raw_line in candidate.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+def save_credentials(gemini_key: str = "", bale_token: str = ""):
+    """Persist Gemini API key and Bale token in local user .env and update runtime env."""
+    env_path = _resolve_env_path()
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+
+    current = {}
+    if env_path.exists():
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                current[k.strip()] = v.strip()
+
+    if gemini_key.strip():
+        current["GEMINI_API_KEY"] = gemini_key.strip()
+        os.environ["GEMINI_API_KEY"] = gemini_key.strip()
+    if bale_token.strip():
+        current["BALE_BOT_TOKEN"] = bale_token.strip()
+        os.environ["BALE_BOT_TOKEN"] = bale_token.strip()
+    current.setdefault("GEMINI_MODEL", get_gemini_model())
+    current.setdefault("PORT", "8080")
+
+    lines = [f"{k}={v}" for k, v in current.items()]
+    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 load_env()
