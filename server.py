@@ -1,0 +1,216 @@
+"""FastAPI backend + PWA static server + Bale bot host for TeacherYar."""
+
+import argparse
+import mimetypes
+import socket
+import webbrowser
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from ai_service import (
+    analyze_class_audio,
+    generate_ai_flashcards,
+    generate_ai_lesson,
+    get_gemini_key,
+    get_gemini_model,
+    list_voice_homeworks,
+    save_voice_homework_record,
+)
+from bale_bot import (
+    get_bot_info,
+    list_bale_chats,
+    send_bale_message,
+    start_bale_bot_thread,
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("application/javascript", ".js")
+
+_STOP_EVENT = None
+_START_BOT = True
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _STOP_EVENT
+    if _START_BOT:
+        _, _STOP_EVENT = start_bale_bot_thread()
+    yield
+    if _STOP_EVENT is not None:
+        _STOP_EVENT.set()
+
+
+app = FastAPI(title="TeacherYar Smart Server", lifespan=lifespan)
+
+
+class LessonRequest(BaseModel):
+    topic: str
+    ageGroup: str = "5-7"
+    duration: int = 45
+    esaType: str = "straight_arrow"
+
+
+class FlashcardRequest(BaseModel):
+    topic: str
+    count: int = 8
+
+
+class BaleSendRequest(BaseModel):
+    chatId: str | int
+    text: str
+
+
+@app.get("/api/status")
+def api_status():
+    return {
+        "aiConfigured": bool(get_gemini_key()),
+        "model": get_gemini_model(),
+        "bale": get_bot_info(),
+        "voiceCount": len(list_voice_homeworks()),
+    }
+
+
+@app.post("/api/ai/lesson")
+def api_ai_lesson(req: LessonRequest):
+    try:
+        plan = generate_ai_lesson(
+            topic=req.topic,
+            age_group=req.ageGroup,
+            duration=req.duration,
+            esa_type=req.esaType,
+        )
+        return {"ok": True, "plan": plan}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/ai/flashcards")
+def api_ai_flashcards(req: FlashcardRequest):
+    try:
+        deck = generate_ai_flashcards(topic=req.topic, count=req.count)
+        return {"ok": True, "deck": deck}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/ai/analyze-audio")
+async def api_analyze_audio(
+    file: UploadFile = File(...),
+    studentName: str = Form(""),
+    ageGroup: str = Form("5-12"),
+    extraContext: str = Form(""),
+    sendToBaleChatId: str = Form(""),
+):
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+
+    mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "audio/ogg"
+    try:
+        analysis = analyze_class_audio(
+            audio_bytes=audio_bytes,
+            mime_type=mime,
+            student_name=studentName.strip(),
+            age_group=ageGroup.strip() or "5-12",
+            extra_context=extraContext.strip(),
+        )
+        saved = save_voice_homework_record(
+            {
+                "source": "webapp",
+                "studentName": studentName.strip() or "کلاس زبان",
+                "filename": file.filename or "recording.webm",
+                **analysis,
+            }
+        )
+
+        bale_sent = False
+        if sendToBaleChatId.strip():
+            msg = analysis.get("parentMessageFa") or analysis.get("homeworkKids") or ""
+            if msg:
+                send_bale_message(sendToBaleChatId.strip(), msg)
+                bale_sent = True
+
+        return {"ok": True, "result": saved, "baleSent": bale_sent}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/voice-homeworks")
+def api_voice_homeworks():
+    return {"items": list_voice_homeworks()}
+
+
+@app.get("/api/bale/chats")
+def api_bale_chats():
+    return {"chats": list_bale_chats()}
+
+
+@app.post("/api/bale/send")
+def api_bale_send(req: BaleSendRequest):
+    try:
+        resp = send_bale_message(req.chatId, req.text)
+        return {"ok": True, "result": resp.get("result")}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# Serve PWA static files safely
+@app.get("/{file_path:path}")
+def serve_pwa(file_path: str):
+    rel = file_path or "index.html"
+    target = (BASE_DIR / rel).resolve()
+    if not str(target).startswith(str(BASE_DIR)) or not target.is_file():
+        if rel == "index.html":
+            raise HTTPException(status_code=404, detail="index.html not found")
+        raise HTTPException(status_code=404, detail="Not found")
+
+    # Never serve private server/env files via static route
+    blocked_names = {".env", ".env.example", "server.py", "ai_service.py", "bale_bot.py", "run_server.py"}
+    if target.name in blocked_names or "data" in target.relative_to(BASE_DIR).parts:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    media_type = mimetypes.guess_type(str(target))[0]
+    if target.suffix == ".webmanifest":
+        media_type = "application/manifest+json; charset=utf-8"
+    elif target.suffix in {".js", ".mjs"}:
+        media_type = "application/javascript; charset=utf-8"
+    return FileResponse(target, media_type=media_type)
+
+
+def get_local_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def main():
+    global _START_BOT
+    parser = argparse.ArgumentParser(description="Run TeacherYar Smart Server + Bale Bot")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--no-bot", action="store_true")
+    args = parser.parse_args()
+
+    _START_BOT = not args.no_bot
+    local_ip = get_local_ip()
+    print("TeacherYar Smart Server running:")
+    print(f"  Local:   http://localhost:{args.port}")
+    print(f"  Wi-Fi:   http://{local_ip}:{args.port}")
+    if _START_BOT:
+        print("  Bale Bot: @ostad_fadaee_bot polling enabled")
+    if not args.no_browser:
+        webbrowser.open(f"http://localhost:{args.port}")
+    uvicorn.run(app, host="0.0.0.0", port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
