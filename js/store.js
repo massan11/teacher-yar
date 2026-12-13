@@ -199,13 +199,39 @@ class Store {
     this.listeners = new Set();
   }
 
+  _sanitizeState(stateObj) {
+    const seenStu = new Set();
+    if (Array.isArray(stateObj.students)) {
+      stateObj.students = stateObj.students.map((s) => {
+        let id = s && typeof s.id === "string" && s.id.trim() ? s.id : "";
+        if (!id || seenStu.has(id)) {
+          id = this.uid("stu");
+        }
+        seenStu.add(id);
+        return { ...s, id };
+      });
+    }
+    const seenCls = new Set();
+    if (Array.isArray(stateObj.classes)) {
+      stateObj.classes = stateObj.classes.map((c) => {
+        let id = c && typeof c.id === "string" && c.id.trim() ? c.id : "";
+        if (!id || seenCls.has(id)) {
+          id = this.uid("cls");
+        }
+        seenCls.add(id);
+        return { ...c, id };
+      });
+    }
+    return stateObj;
+  }
+
   load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return getDefaultState();
       const parsed = JSON.parse(raw);
       const defaults = getDefaultState();
-      return {
+      return this._sanitizeState({
         ...defaults,
         ...parsed,
         settings: { ...defaults.settings, ...(parsed.settings || {}) },
@@ -217,7 +243,7 @@ class Store {
           Array.isArray(parsed.wheelItems) && parsed.wheelItems.length > 0
             ? parsed.wheelItems
             : defaults.wheelItems
-      };
+      });
     } catch {
       return getDefaultState();
     }
@@ -306,7 +332,7 @@ class Store {
         syncId: this.state.settings.syncId,
         syncPin: this.state.settings.syncPin
       };
-      this.state = {
+      this.state = this._sanitizeState({
         ...getDefaultState(),
         ...body.data,
         updatedAt: body.updatedAt || new Date().toISOString(),
@@ -315,7 +341,7 @@ class Store {
           ...(body.data.settings || {}),
           ...localSecrets
         }
-      };
+      });
       this.save(true);
       return true;
     }
@@ -343,21 +369,22 @@ class Store {
 
   // Students
   upsertStudent(student) {
-    if (student.id) {
-      const idx = this.state.students.findIndex((s) => s.id === student.id);
+    const cleanId = typeof student.id === "string" && student.id.trim() ? student.id.trim() : "";
+    if (cleanId) {
+      const idx = this.state.students.findIndex((s) => s.id === cleanId);
       if (idx >= 0) {
-        this.state.students[idx] = { ...this.state.students[idx], ...student };
+        this.state.students[idx] = { ...this.state.students[idx], ...student, id: cleanId };
         this.save();
         return this.state.students[idx];
       }
     }
     const created = {
-      id: this.uid("stu"),
       stars: 0,
       usedSessions: 0,
       packageSessions: 8,
       avatarEmoji: "🌟",
-      ...student
+      ...student,
+      id: cleanId || this.uid("stu")
     };
     this.state.students.unshift(created);
     this.save();
@@ -365,6 +392,7 @@ class Store {
   }
 
   deleteStudent(id) {
+    if (!id) return;
     this.state.students = this.state.students.filter((s) => s.id !== id);
     this.state.classes = this.state.classes.filter((c) => c.studentId !== id);
     this.save();
@@ -395,12 +423,24 @@ class Store {
   // Classes / Schedule
   addClassSession(cls) {
     const created = {
-      id: this.uid("cls"),
       status: "scheduled",
       duration: 45,
-      ...cls
+      ...cls,
+      id: typeof cls.id === "string" && cls.id.trim() ? cls.id.trim() : this.uid("cls")
     };
     this.state.classes.push(created);
+    this.save();
+    return created;
+  }
+
+  addClassSessionsBulk(list) {
+    const created = list.map((cls) => ({
+      status: "scheduled",
+      duration: 45,
+      ...cls,
+      id: typeof cls.id === "string" && cls.id.trim() ? cls.id.trim() : this.uid("cls")
+    }));
+    this.state.classes.push(...created);
     this.save();
     return created;
   }

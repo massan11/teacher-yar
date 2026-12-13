@@ -125,6 +125,7 @@ export function renderStudents({ t, params, navigate, showToast, openStudentModa
         <div class="row-wrap">
           <button class="btn btn-sm btn-primary" data-log="${stu.id}">✓ ${t("logSession")}</button>
           <button class="btn btn-sm btn-accent" data-renew="${stu.id}">💳 ${t("renewPackage")}</button>
+          <button class="btn btn-sm btn-soft" data-addsched="${stu.id}">📅+ ${t("addScheduleShort")}</button>
           <button class="btn btn-sm btn-soft" data-report="${stu.id}">💬 ${t("sendParentReportBtn")}</button>
           <button class="btn btn-sm btn-soft" data-edit="${stu.id}">✏️</button>
           <button class="btn btn-sm btn-soft" style="color:var(--coral)" data-del="${stu.id}">🗑️</button>
@@ -138,6 +139,10 @@ export function renderStudents({ t, params, navigate, showToast, openStudentModa
 
       card.querySelector("[data-renew]").onclick = () => {
         openRenewModal(stu);
+      };
+
+      card.querySelector("[data-addsched]").onclick = () => {
+        openAddClassModal(stu.id);
       };
 
       card.querySelector("[data-report]").onclick = () => {
@@ -251,8 +256,9 @@ export function renderStudents({ t, params, navigate, showToast, openStudentModa
     });
   }
 
-  function openAddClassModal() {
+  function openAddClassModal(preselectStudentId = "") {
     const students = store.state.students;
+    const selectedDays = new Set(["sat"]);
     const form = document.createElement("div");
     form.innerHTML = `
       <h3 style="margin-top:0">📅 ${t("addClassSession")}</h3>
@@ -260,24 +266,31 @@ export function renderStudents({ t, params, navigate, showToast, openStudentModa
         <div class="field">
           <label>${t("selectStudent")}</label>
           <select class="select" id="clsStudent">
-            ${students.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}
+            ${students
+              .map(
+                (s) =>
+                  `<option value="${s.id}" ${s.id === preselectStudentId ? "selected" : ""}>${escapeHtml(s.name)}</option>`
+              )
+              .join("")}
           </select>
         </div>
-        <div class="form-grid form-grid-2">
-          <div class="field">
-            <label>${t("dayOrDate")}</label>
-            <select class="select" id="clsDay">
-              ${WEEKDAYS.map((d) => `<option value="${d}">${t(d)}</option>`).join("")}
-            </select>
+        <div class="field">
+          <label>${t("selectDaysHint")}</label>
+          <div class="row-wrap" id="clsDaysPicker">
+            ${WEEKDAYS.map(
+              (d) => `<button type="button" class="chip-toggle ${selectedDays.has(d) ? "selected" : ""}" data-clsday="${d}">${t(d)}</button>`
+            ).join("")}
           </div>
+        </div>
+        <div class="form-grid form-grid-2">
           <div class="field">
             <label>${t("time")}</label>
             <input class="input" id="clsTime" type="time" value="17:00" />
           </div>
-        </div>
-        <div class="field">
-          <label>${t("duration")}</label>
-          <input class="input" id="clsDur" type="number" value="45" min="15" max="180" />
+          <div class="field">
+            <label>${t("duration")}</label>
+            <input class="input" id="clsDur" type="number" value="45" min="15" max="180" />
+          </div>
         </div>
         <div class="field">
           <label>${t("topic")}</label>
@@ -293,20 +306,36 @@ export function renderStudents({ t, params, navigate, showToast, openStudentModa
         <button class="btn btn-primary" id="clsSave">${t("save")}</button>
       </div>
     `;
+    form.querySelectorAll("[data-clsday]").forEach((btn) => {
+      btn.onclick = () => {
+        const d = btn.dataset.clsday;
+        if (selectedDays.has(d)) selectedDays.delete(d);
+        else selectedDays.add(d);
+        btn.classList.toggle("selected", selectedDays.has(d));
+      };
+    });
+
     const close = openModal(form);
     form.querySelector("#clsCancel").onclick = close;
     form.querySelector("#clsSave").onclick = () => {
       const studentId = form.querySelector("#clsStudent").value;
-      if (!studentId) return;
-      store.addClassSession({
-        studentId,
-        day: form.querySelector("#clsDay").value,
-        time: form.querySelector("#clsTime").value,
-        duration: Number(form.querySelector("#clsDur").value) || 45,
-        topic: form.querySelector("#clsTopic").value.trim(),
-        homework: form.querySelector("#clsHw").value.trim()
-      });
+      if (!studentId || selectedDays.size === 0) return;
+      const time = form.querySelector("#clsTime").value;
+      const duration = Number(form.querySelector("#clsDur").value) || 45;
+      const topic = form.querySelector("#clsTopic").value.trim();
+      const homework = form.querySelector("#clsHw").value.trim();
+      store.addClassSessionsBulk(
+        Array.from(selectedDays).map((day) => ({
+          studentId,
+          day,
+          time,
+          duration,
+          topic,
+          homework
+        }))
+      );
       close();
+      showToast(t("sessionsAddedToast"));
     };
   }
 

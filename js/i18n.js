@@ -74,6 +74,10 @@ export const TRANSLATIONS = {
     sessionLoggedToast: "جلسه ثبت شد و ۲ ستاره تشویقی اضافه گردید!",
     packageRenewedToast: "بسته جلسات با موفقیت تمدید شد!",
     noStudentsFound: "شاگردی پیدا نشد.",
+    weeklyDaysOptional: "روزهای کلاس هفتگی (چند روز را هم‌زمان انتخاب کنید)",
+    addScheduleShort: "برنامه کلاسی",
+    selectDaysHint: "حداقل یک روز را انتخاب کنید:",
+    sessionsAddedToast: "جلسات هفتگی ثبت شد!",
 
     // Weekdays
     sat: "شنبه",
@@ -307,6 +311,10 @@ export const TRANSLATIONS = {
     sessionLoggedToast: "Session logged and +2 reward stars awarded!",
     packageRenewedToast: "Session package renewed!",
     noStudentsFound: "No students found.",
+    weeklyDaysOptional: "Weekly Class Days (select multiple days at once)",
+    addScheduleShort: "Schedule",
+    selectDaysHint: "Select one or more days:",
+    sessionsAddedToast: "Weekly sessions added!",
 
     // Weekdays
     sat: "Saturday",

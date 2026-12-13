@@ -107,6 +107,31 @@ function openStudentModal(existing = null) {
         <label>${t("notes")}</label>
         <textarea class="textarea" id="stuNotes" style="min-height:68px">${escapeHtml(existing?.notes || "")}</textarea>
       </div>
+      ${
+        !existing
+          ? `
+        <hr style="border:none;border-top:1px solid var(--border);margin:4px 0" />
+        <div class="field">
+          <label>📅 ${t("weeklyDaysOptional")}</label>
+          <div class="row-wrap" id="stuDaysPicker">
+            ${["sat", "sun", "mon", "tue", "wed", "thu", "fri"]
+              .map((d) => `<button type="button" class="chip-toggle" data-day="${d}">${t(d)}</button>`)
+              .join("")}
+          </div>
+        </div>
+        <div class="form-grid form-grid-2">
+          <div class="field">
+            <label>${t("time")}</label>
+            <input class="input" id="stuClsTime" type="time" value="17:00" />
+          </div>
+          <div class="field">
+            <label>${t("duration")}</label>
+            <input class="input" id="stuClsDur" type="number" value="45" min="15" max="180" />
+          </div>
+        </div>
+      `
+          : ""
+      }
     </div>
     <div class="row-wrap" style="justify-content:flex-end;margin-top:14px">
       <button class="btn btn-soft" id="stuCancel">${t("cancel")}</button>
@@ -115,11 +140,20 @@ function openStudentModal(existing = null) {
   `;
 
   let pickedEmoji = selectedEmoji;
+  const pickedDays = new Set();
   form.querySelectorAll("[data-em]").forEach((btn) => {
     btn.onclick = () => {
       pickedEmoji = btn.dataset.em;
       form.querySelectorAll("[data-em]").forEach((b) => b.classList.remove("selected"));
       btn.classList.add("selected");
+    };
+  });
+  form.querySelectorAll("[data-day]").forEach((btn) => {
+    btn.onclick = () => {
+      const d = btn.dataset.day;
+      if (pickedDays.has(d)) pickedDays.delete(d);
+      else pickedDays.add(d);
+      btn.classList.toggle("selected", pickedDays.has(d));
     };
   });
 
@@ -128,8 +162,7 @@ function openStudentModal(existing = null) {
   form.querySelector("#stuSave").onclick = () => {
     const name = form.querySelector("#stuName").value.trim();
     if (!name) return;
-    store.upsertStudent({
-      id: existing?.id,
+    const payload = {
       avatarEmoji: pickedEmoji,
       name,
       age: Number(form.querySelector("#stuAge").value) || 7,
@@ -140,7 +173,24 @@ function openStudentModal(existing = null) {
       packageSessions: Number(form.querySelector("#stuPkg").value) || 8,
       usedSessions: Number(form.querySelector("#stuUsed").value) || 0,
       notes: form.querySelector("#stuNotes").value.trim()
-    });
+    };
+    if (existing?.id) payload.id = existing.id;
+    const savedStu = store.upsertStudent(payload);
+
+    if (!existing && pickedDays.size > 0 && savedStu?.id) {
+      const time = form.querySelector("#stuClsTime")?.value || "17:00";
+      const duration = Number(form.querySelector("#stuClsDur")?.value) || 45;
+      store.addClassSessionsBulk(
+        Array.from(pickedDays).map((day) => ({
+          studentId: savedStu.id,
+          day,
+          time,
+          duration,
+          topic: savedStu.level || "",
+          homework: ""
+        }))
+      );
+    }
     close();
   };
 }
