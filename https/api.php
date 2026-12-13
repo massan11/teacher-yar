@@ -177,6 +177,8 @@ if ($route === 'ai/flashcards') {
     exit;
 }
 
+require_once __DIR__ . '/report_helper.php';
+
 if ($route === 'ai/analyze-audio') {
     if (empty($_FILES['file']['tmp_name'])) {
         fail(400, 'No audio file uploaded');
@@ -186,11 +188,19 @@ if ($route === 'ai/analyze-audio') {
     $student = trim($_POST['studentName'] ?? '');
     $age = trim($_POST['ageGroup'] ?? '5-12');
     $ctx = trim($_POST['extraContext'] ?? '');
-    $prompt = "You are an expert assistant for an Iranian online English teacher using ESA methodology (ages {$age}). Student: {$student}. Note: {$ctx}. Listen to this class audio and return STRICTLY valid JSON with keys: summaryFa, topicsCovered, esaNotes, vocabulary ([{word,meaning,emoji,phonetic}]), mistakesOrFocus, homeworkKids, parentMessageFa, parentMessageEn.";
+    $sessLabel = trim($_POST['sessionLabel'] ?? '');
+    $termName = trim($_POST['termName'] ?? '');
+    $hint = ($student ? "Student: {$student}. " : '') . ($sessLabel ? "Session: {$sessLabel}. " : '') . ($termName ? "Term: {$termName}. " : '');
+    $prompt = teacher_audio_prompt($hint, $age, $ctx ? "Note: {$ctx}. " : '');
     $analysis = call_gemini($GEMINI_KEY, $GEMINI_MODEL, [
         ['inlineData' => ['mimeType' => $mime, 'data' => base64_encode($bytes)]],
         ['text' => $prompt],
     ]);
+    $formatted = format_teacher_report($analysis, $sessLabel, $termName);
+    $analysis['formattedReport'] = $formatted;
+    $analysis['parentMessageFa'] = $formatted;
+    $analysis['homeworkKids'] = trim(($analysis['homeworkMain'] ?? '') . "\n" . ($analysis['homeworkExample'] ?? '') . "\n" . ($analysis['phonicsPractice'] ?? ''));
+
     $entry = array_merge([
         'id' => 'vh-' . round(microtime(true) * 1000),
         'createdAt' => date('Y-m-d\TH:i:s'),

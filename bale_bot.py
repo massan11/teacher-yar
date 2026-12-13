@@ -183,19 +183,18 @@ def _handle_message(token: str, msg: dict):
                 for v in (analysis.get("vocabulary") or [])
             )
             teacher_reply = (
-                f"✅ تحلیل کلاس (روش ESA) انجام شد!\n\n"
+                f"✅ تحلیل داخلی معلم (روش ESA):\n\n"
                 f"📖 خلاصه جلسه:\n{analysis.get('summaryFa', '-')}\n\n"
-                f"🧩 موضوعات:\n{analysis.get('topicsCovered', '-')}\n\n"
                 f"🎯 ارزیابی مراحل ESA:\n{analysis.get('esaNotes', '-')}\n\n"
                 f"🔤 واژگان کلیدی:\n{vocab_lines or '-'}\n\n"
                 f"📝 نکات تمرینی (Study):\n{analysis.get('mistakesOrFocus', '-')}\n\n"
-                f"🚀 تکلیف خلاقانه (Activate):\n{analysis.get('homeworkKids', '-')}"
+                f"👇 پیام آماده زیر را مستقیم برای گروه/والدین فوروارد کنید:"
             )
             send_bale_message(chat_id, teacher_reply)
 
-            parent_msg = analysis.get("parentMessageFa")
-            if parent_msg:
-                send_bale_message(chat_id, f"📩 پیام آماده برای ارسال به والدین:\n\n{parent_msg}")
+            formatted_msg = analysis.get("formattedReport") or analysis.get("parentMessageFa")
+            if formatted_msg:
+                send_bale_message(chat_id, formatted_msg)
         except Exception as exc:
             send_bale_message(chat_id, f"❌ خطا در تحلیل ویس کلاس: {exc}")
         return

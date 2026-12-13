@@ -135,6 +135,8 @@ async def api_analyze_audio(
     studentName: str = Form(""),
     ageGroup: str = Form("5-12"),
     extraContext: str = Form(""),
+    sessionLabel: str = Form(""),
+    termName: str = Form(""),
     sendToBaleChatId: str = Form(""),
 ):
     audio_bytes = await file.read()
@@ -149,6 +151,8 @@ async def api_analyze_audio(
             student_name=studentName.strip(),
             age_group=ageGroup.strip() or "5-12",
             extra_context=extraContext.strip(),
+            session_label=sessionLabel.strip(),
+            term_name=termName.strip(),
         )
         saved = save_voice_homework_record(
             {

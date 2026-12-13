@@ -251,23 +251,91 @@ async function blobToBase64(blob) {
   });
 }
 
-async function analyzeAudioDirectWithGemini({ blob, filename, studentName, ageGroup, extraContext }) {
+function todayJalaliFa() {
+  try {
+    return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+      day: "numeric",
+      month: "long"
+    }).format(new Date());
+  } catch {
+    return new Date().toLocaleDateString("fa-IR");
+  }
+}
+
+function formatTeacherReport(analysis, sessionLabel = "", termName = "") {
+  const sess = (sessionLabel || analysis.sessionLabel || "جلسه جدید").trim();
+  const term = (termName || analysis.termName || "SM_S").trim();
+  const dateFa = (analysis.dateFa || todayJalaliFa()).trim();
+
+  const vocabItems = Array.isArray(analysis.vocabulary) ? analysis.vocabulary : [];
+  let vocabLines = vocabItems
+    .map((v) => String(v?.word || "").trim())
+    .filter(Boolean)
+    .join("\n");
+  if (!vocabLines && analysis.vocabLines) {
+    vocabLines = String(analysis.vocabLines).trim();
+  }
+
+  const greetings = String(analysis.greetingsBlock || "").trim();
+  const grammar = String(analysis.grammarBlock || "").trim();
+  const hwMain = String(analysis.homeworkMain || analysis.homeworkKids || "").trim();
+  const hwEx = String(analysis.homeworkExample || "").trim();
+  const phonics = String(analysis.phonicsPractice || "").trim();
+
+  const parts = [
+    "💫سلام وقت بخیر💫",
+    "",
+    "📚 خلاصه جلسه:",
+    `✅ ${sess}`,
+    "",
+    `🟥 ترم : ${term}`,
+    "",
+    `تاریخ: ${dateFa}`
+  ];
+  if (vocabLines) parts.push("", "🟩 Vocabulary:", "", vocabLines);
+  if (greetings) parts.push("", "🟩 Greetings:", "", greetings);
+  if (grammar) parts.push("", "🟩 Grammar:", "", grammar);
+
+  parts.push("", "⭕تکلیف :");
+  if (hwMain) parts.push("", `🌸 ${hwMain}`);
+  if (hwEx) parts.push("", ` ${hwEx}`);
+  if (phonics) parts.push("", `🟩 ${phonics}`);
+
+  parts.push("", "🌸✨🌸✨🌸✨🌸✨🌸✨🌸✨🌸✨🌸✨🌸");
+  return parts.join("\n");
+}
+
+async function analyzeAudioDirectWithGemini({
+  blob,
+  filename,
+  studentName,
+  ageGroup,
+  extraContext,
+  sessionLabel,
+  termName
+}) {
   const apiKey = (store.state.settings.aiApiKey || "").trim();
   if (!apiKey) {
     throw new Error("کلید Gemini در تنظیمات (⚙️) وارد نشده یا سرور تیچریار بسته است.");
   }
   const b64 = await blobToBase64(blob);
   const mime = blob.type || (filename.endsWith(".mp3") ? "audio/mpeg" : filename.endsWith(".wav") ? "audio/wav" : "audio/ogg");
-  const prompt = `You are an expert assistant for an Iranian online English teacher who teaches kids (ages ${ageGroup}) using the ESA (Engage - Study - Activate) methodology. Student: ${studentName || "-"}. Note: ${extraContext || "-"}.
-Listen to this class audio (English/Persian) and return STRICTLY valid JSON:
+  const prompt = `You are an expert assistant for an Iranian online English teacher who teaches kids (ages ${ageGroup}) using the ESA (Engage - Study - Activate) methodology.
+Student: ${studentName || "-"}. Session label: ${sessionLabel || "-"}. Term: ${termName || "-"}. Note: ${extraContext || "-"}.
+Listen to this class audio (English/Persian) and return STRICTLY valid JSON for the teacher's post-class report template:
 {
+  "sessionLabel": "شماره یا عنوان جلسه به فارسی (مثلاً: جلسه دهم)",
+  "termName": "نام ترم مثل SM_S",
   "summaryFa": "خلاصه کوتاه جلسه به فارسی",
   "topicsCovered": "موضوعات کار شده",
   "esaNotes": "ارزیابی مراحل ESA به فارسی",
-  "vocabulary": [{"word": "Lion", "meaning": "شیر", "emoji": "🦁", "phonetic": "/ˈlaɪ.ən/"}],
+  "vocabulary": [{"word": "Leg", "meaning": "پا", "emoji": "🦵", "phonetic": "/leɡ/"}],
+  "greetingsBlock": "مکالمه کوتاه سلام و احوالپرسی کار شده در کلاس (A: ... / B: ...)",
+  "grammarBlock": "جملات نمونه و سوال‌و‌جواب گرامری کار شده در کلاس",
   "mistakesOrFocus": "نکات تمرینی مرحله Study به فارسی",
-  "homeworkKids": "تکلیف خلاقانه مرحله Activate برای کودک به فارسی همراه مثال انگلیسی",
-  "parentMessageFa": "پیام آماده فارسی برای والدین",
+  "homeworkMain": "دستورالعمل تکلیف مرحله Activate به فارسی",
+  "homeworkExample": "۲ تا ۳ خط نمونه انگلیسی برای انجام تکلیف",
+  "phonicsPractice": "تمرین فونیکس / صدای حروف به فارسی (مثلاً: تمرین *صدای* حروف از حرف Aa تا حرف Ff)",
   "parentMessageEn": "Warm concise parent message in English"
 }`;
 
@@ -298,7 +366,14 @@ Listen to this class audio (English/Persian) and return STRICTLY valid JSON:
   }
   const data = await res.json();
   const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-  return JSON.parse(raw);
+  const result = JSON.parse(raw);
+  const formatted = formatTeacherReport(result, sessionLabel, termName);
+  result.formattedReport = formatted;
+  result.parentMessageFa = formatted;
+  result.homeworkKids = [result.homeworkMain, result.homeworkExample, result.phonicsPractice]
+    .filter(Boolean)
+    .join("\n");
+  return result;
 }
 
 const plannerState = {
@@ -311,6 +386,8 @@ const plannerState = {
   isLoading: false,
   // Voice studio state
   voiceStudentId: "",
+  voiceSessionLabel: "",
+  voiceTermName: "",
   voiceExtra: "",
   selectedFile: null,
   recordedBlob: null,
@@ -435,6 +512,17 @@ export function renderPlanner({ t, params, showToast }) {
           </div>
         </div>
 
+        <div class="form-grid form-grid-2" style="margin-bottom:12px">
+          <div class="field">
+            <label>${t("sessionLabelInput")}</label>
+            <input class="input" id="voiceSessionInput" placeholder="مثلاً: جلسه دهم" value="${escapeHtml(plannerState.voiceSessionLabel)}" />
+          </div>
+          <div class="field">
+            <label>${t("termNameInput")}</label>
+            <input class="input" id="voiceTermInput" placeholder="${escapeHtml(activeStu?.level || "SM_S")}" value="${escapeHtml(plannerState.voiceTermName || activeStu?.level || "")}" />
+          </div>
+        </div>
+
         <div class="field" style="margin-bottom:12px">
           <input class="input" id="voiceExtraInput" placeholder="${t("extraNotePlaceholder")}" value="${escapeHtml(plannerState.voiceExtra)}" />
         </div>
@@ -464,9 +552,20 @@ export function renderPlanner({ t, params, showToast }) {
 
     root.querySelector("#voiceStuSelect").onchange = (e) => {
       plannerState.voiceStudentId = e.target.value;
+      const stu = students.find((s) => s.id === plannerState.voiceStudentId);
+      if (stu) {
+        plannerState.voiceTermName = stu.level || "";
+      }
+      render();
     };
     root.querySelector("#voiceBaleChat").onchange = (e) => {
       plannerState.sendToBaleChatId = e.target.value;
+    };
+    root.querySelector("#voiceSessionInput").oninput = (e) => {
+      plannerState.voiceSessionLabel = e.target.value;
+    };
+    root.querySelector("#voiceTermInput").oninput = (e) => {
+      plannerState.voiceTermName = e.target.value;
     };
     root.querySelector("#voiceExtraInput").oninput = (e) => {
       plannerState.voiceExtra = e.target.value;
@@ -526,6 +625,8 @@ export function renderPlanner({ t, params, showToast }) {
           fd.append("studentName", activeStu?.name || "");
           fd.append("ageGroup", String(activeStu?.age || "5-12"));
           fd.append("extraContext", plannerState.voiceExtra);
+          fd.append("sessionLabel", plannerState.voiceSessionLabel);
+          fd.append("termName", plannerState.voiceTermName || activeStu?.level || "");
           fd.append("sendToBaleChatId", plannerState.sendToBaleChatId);
 
           const res = await fetch("./api/ai/analyze-audio", { method: "POST", body: fd });
@@ -540,7 +641,9 @@ export function renderPlanner({ t, params, showToast }) {
             filename,
             studentName: activeStu?.name || "",
             ageGroup: String(activeStu?.age || "5-12"),
-            extraContext: plannerState.voiceExtra
+            extraContext: plannerState.voiceExtra,
+            sessionLabel: plannerState.voiceSessionLabel,
+            termName: plannerState.voiceTermName || activeStu?.level || ""
           });
           analyzedResult = store.saveLocalVoice({
             source: "mobile",
@@ -632,16 +735,11 @@ export function renderPlanner({ t, params, showToast }) {
             : ""
         }
 
-        <div style="background:var(--accent-soft);padding:12px;border-radius:12px">
-          <strong>🏠 ${t("homeworkSection")}:</strong>
-          <div class="lesson-output">${escapeHtml(item.homeworkKids || "")}</div>
-        </div>
-
         ${
-          item.parentMessageFa
+          item.formattedReport || item.parentMessageFa
             ? `<div style="background:var(--success-soft);padding:12px;border-radius:12px">
-                 <strong>📩 ${t("generatedMessage")}:</strong>
-                 <div class="lesson-output">${escapeHtml(item.parentMessageFa)}</div>
+                 <strong>📩 ${t("formattedReportTitle")}:</strong>
+                 <div class="lesson-output" style="margin-top:6px">${escapeHtml(item.formattedReport || item.parentMessageFa)}</div>
                  <div class="row-wrap" style="margin-top:8px">
                    <button class="btn btn-sm btn-primary" data-copy="${item.id}">📋 ${t("copyMessage")}</button>
                    ${
@@ -651,7 +749,10 @@ export function renderPlanner({ t, params, showToast }) {
                    }
                  </div>
                </div>`
-            : ""
+            : `<div style="background:var(--accent-soft);padding:12px;border-radius:12px">
+                 <strong>🏠 ${t("homeworkSection")}:</strong>
+                 <div class="lesson-output">${escapeHtml(item.homeworkKids || "")}</div>
+               </div>`
         }
       `;
 
@@ -676,7 +777,7 @@ export function renderPlanner({ t, params, showToast }) {
       const copyBtn = card.querySelector("[data-copy]");
       if (copyBtn) {
         copyBtn.onclick = async () => {
-          await navigator.clipboard?.writeText(item.parentMessageFa || item.homeworkKids || "");
+          await navigator.clipboard?.writeText(item.formattedReport || item.parentMessageFa || item.homeworkKids || "");
           showToast(t("copiedToast"));
         };
       }
@@ -692,7 +793,7 @@ export function renderPlanner({ t, params, showToast }) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 chatId: targetChat,
-                text: item.parentMessageFa || item.homeworkKids || ""
+                text: item.formattedReport || item.parentMessageFa || item.homeworkKids || ""
               })
             });
             if (!res.ok) throw new Error("Send failed");

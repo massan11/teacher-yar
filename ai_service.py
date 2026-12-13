@@ -105,45 +105,129 @@ def _clean_json_response(text: str) -> dict:
     return json.loads(raw)
 
 
+def today_jalali_str() -> str:
+    """Return today's Persian (Jalali) day & month string, e.g. '۲۲ آذر'."""
+    today = datetime.now().date()
+    gy, gm, gd = today.year, today.month, today.day
+    g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    gy2 = gy + 1 if gm > 2 else gy
+    days = (
+        355666
+        + (365 * gy)
+        + ((gy2 + 3) // 4)
+        - ((gy2 + 99) // 100)
+        + ((gy2 + 399) // 400)
+        + gd
+        + g_d_m[gm - 1]
+    )
+    days %= 12053
+    days %= 1461
+    if days > 365:
+        days = (days - 1) % 365
+    jm = 1 + (days // 31) if days < 186 else 7 + ((days - 186) // 30)
+    jd = 1 + (days % 31) if days < 186 else 1 + ((days - 186) % 30)
+    months = ["", "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"]
+    persian_digits = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+    return f"{str(jd).translate(persian_digits)} {months[jm]}"
+
+
+def format_teacher_report(analysis: dict, session_label: str = "", term_name: str = "") -> str:
+    """Build the exact standardized parent/group class summary + homework template."""
+    sess = (session_label or analysis.get("sessionLabel") or "جلسه جدید").strip()
+    term = (term_name or analysis.get("termName") or "SM_S").strip()
+    date_fa = (analysis.get("dateFa") or today_jalali_str()).strip()
+
+    vocab_items = analysis.get("vocabulary") or []
+    vocab_lines = "\n".join(
+        str(v.get("word", "")).strip()
+        for v in vocab_items
+        if isinstance(v, dict) and v.get("word")
+    )
+    if not vocab_lines and analysis.get("vocabLines"):
+        vocab_lines = str(analysis["vocabLines"]).strip()
+
+    greetings = str(analysis.get("greetingsBlock") or "").strip()
+    grammar = str(analysis.get("grammarBlock") or "").strip()
+    hw_main = str(analysis.get("homeworkMain") or analysis.get("homeworkKids") or "").strip()
+    hw_ex = str(analysis.get("homeworkExample") or "").strip()
+    phonics = str(analysis.get("phonicsPractice") or "").strip()
+
+    parts = [
+        "💫سلام وقت بخیر💫",
+        "",
+        "📚 خلاصه جلسه:",
+        f"✅ {sess}",
+        "",
+        f"🟥 ترم : {term}",
+        "",
+        f"تاریخ: {date_fa}",
+    ]
+    if vocab_lines:
+        parts.extend(["", "🟩 Vocabulary:", "", vocab_lines])
+    if greetings:
+        parts.extend(["", "🟩 Greetings:", "", greetings])
+    if grammar:
+        parts.extend(["", "🟩 Grammar:", "", grammar])
+
+    parts.extend(["", "⭕تکلیف :"])
+    if hw_main:
+        parts.extend(["", f"🌸 {hw_main}"])
+    if hw_ex:
+        parts.extend(["", f" {hw_ex}"])
+    if phonics:
+        parts.extend(["", f"🟩 {phonics}"])
+
+    parts.extend(["", "🌸✨🌸✨🌸✨🌸✨🌸✨🌸✨🌸✨🌸✨🌸"])
+    return "\n".join(parts)
+
+
 def analyze_class_audio(
     audio_bytes: bytes,
     mime_type: str = "audio/ogg",
     student_name: str = "",
     age_group: str = "5-12",
     extra_context: str = "",
+    session_label: str = "",
+    term_name: str = "",
     api_key: str = "",
 ) -> dict:
-    """Listen to a recorded online kids English class audio and generate homework & parent update."""
+    """Listen to a recorded online kids English class audio and generate structured ESA template report."""
     client = _get_client(api_key)
     model = get_gemini_model()
 
     student_hint = f"Student name: {student_name}. " if student_name else ""
     ctx_hint = f"Teacher note: {extra_context}. " if extra_context else ""
+    sess_hint = f"Session label: {session_label}. " if session_label else ""
+    term_hint = f"Term/Level: {term_name}. " if term_name else ""
 
     prompt = (
         "You are an expert assistant for an Iranian online English teacher who teaches kids "
-        f"(ages {age_group}) using the ESA (Engage - Study - Activate) teaching methodology. {student_hint}{ctx_hint}"
+        f"(ages {age_group}) using the ESA (Engage - Study - Activate) teaching methodology. "
+        f"{student_hint}{sess_hint}{term_hint}{ctx_hint}"
         "Listen carefully to this recorded class audio (which may mix English and Persian). "
-        "Analyze what was taught during Engage, Study, and Activate, what words/sentences the child practiced, "
-        "and any pronunciation or grammar points to reinforce. Then design creative Activate-stage homework.\n\n"
+        "Extract everything needed to fill the teacher's exact post-class summary & homework template.\n\n"
         "Return STRICTLY valid JSON with these exact keys:\n"
         "{\n"
+        '  "sessionLabel": "شماره یا عنوان جلسه به فارسی (مثلاً: جلسه دهم)",\n'
+        '  "termName": "نام ترم یا سطح مثل SM_S (اگر در صدا یا یادداشت نبود از سطح شاگرد استفاده کن)",\n'
         '  "summaryFa": "خلاصه کوتاه و گرم کلاس به فارسی (۲ تا ۳ جمله)",\n'
-        '  "topicsCovered": "موضوعات و گرامر یا ساختارهای کار شده در جلسه",\n'
+        '  "topicsCovered": "موضوعات کار شده",\n'
         '  "esaNotes": "ارزیابی مراحل ESA (درگیرسازی Engage، آموزش Study و بکارگیری Activate در این جلسه به فارسی)",\n'
-        '  "vocabulary": [{"word": "Lion", "meaning": "شیر", "emoji": "🦁", "phonetic": "/ˈlaɪ.ən/"}],\n'
-        '  "mistakesOrFocus": "نکات یا تلفظ‌هایی که خوب بود یا نیاز به مرور در مرحله Study دارد (به فارسی)",\n'
-        '  "homeworkKids": "تکلیف مرحله Activate برای خانه: خلاقانه، شاد و ارتباطی برای کودک (به فارسی همراه با مثال‌های انگلیسی، مثل نقاشی و معرفی صوتی، نقش‌آفرینی یا ویس کوتاه ۲۰ ثانیه‌ای)",\n'
-        '  "parentMessageFa": "یک پیام کامل، محترمانه و آماده ارسال برای والدین در بله/واتساپ شامل خلاصه کلاس، نکات مثبت و تکلیف",\n'
-        '  "parentMessageEn": "A warm concise parent update message in English including topic and Activate homework"\n'
+        '  "vocabulary": [{"word": "Leg", "meaning": "پا", "emoji": "🦵", "phonetic": "/leɡ/"}],\n'
+        '  "greetingsBlock": "مکالمه کوتاه سلام و احوالپرسی کار شده در کلاس (مثلاً:\\nA: Hello\\nB: Hi\\nA: What is your name?\\nB: I am ...)",\n'
+        '  "grammarBlock": "جملات نمونه و سوال‌و‌جواب گرامری کار شده در کلاس (به انگلیسی، خطوط خوانا)",\n'
+        '  "mistakesOrFocus": "نکات یا تلفظ‌هایی که نیاز به تمرین دارد (به فارسی)",\n'
+        '  "homeworkMain": "دستورالعمل تکلیف خلاقانه مرحله Activate برای کودک به فارسی (مثلاً: حالا از هیولاتون مثل نمونه های بالا سوال بپرسید.)",\n'
+        '  "homeworkExample": "۲ تا ۳ خط نمونه انگلیسی برای انجام تکلیف (مثلاً:\\nHow many legs have you got?\\nI have got two legs.)",\n'
+        '  "phonicsPractice": "تمرین فونیکس / صدای حروف یا مرور صوتی به فارسی (مثلاً: تمرین *صدای* حروف از حرف Aa تا حرف Ff)",\n'
+        '  "parentMessageEn": "A warm concise parent update message in English"\n'
         "}\n"
-        "Include 4 to 8 key vocabulary items heard in the recording (or closely matching the lesson topic if audio is brief)."
+        "Include 4 to 8 key vocabulary items heard in the recording (or matching the lesson topic if audio is brief)."
     )
 
     uploaded_file = None
     tmp_path = None
     try:
-        # Use Files API for larger recordings (>10 MB), inline bytes for fast voice notes
         if len(audio_bytes) > 10 * 1024 * 1024:
             ext = ".ogg" if "ogg" in mime_type else ".mp3" if "mpeg" in mime_type or "mp3" in mime_type else ".wav"
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tf:
@@ -159,7 +243,14 @@ def analyze_class_audio(
             contents=[audio_part, prompt],
             config=types.GenerateContentConfig(response_mime_type="application/json"),
         )
-        return _clean_json_response(resp.text)
+        result = _clean_json_response(resp.text)
+        formatted = format_teacher_report(result, session_label=session_label, term_name=term_name)
+        result["formattedReport"] = formatted
+        result["parentMessageFa"] = formatted
+        result["homeworkKids"] = "\n".join(
+            x for x in [result.get("homeworkMain", ""), result.get("homeworkExample", ""), result.get("phonicsPractice", "")] if x
+        )
+        return result
     finally:
         if uploaded_file is not None:
             try:

@@ -165,21 +165,25 @@ if (!empty($msg['voice'])) {
     }
 }
 
+require_once __DIR__ . '/report_helper.php';
+
 if ($audioMeta) {
     [$fileId, $mimeType, $filename] = $audioMeta;
     $caption = trim($msg['caption'] ?? '');
-    bale_send_text($BALE_TOKEN, $chatId, '🎧 ویس کلاس دریافت شد! هوش مصنوعی در حال گوش دادن و طراحی مشق (روش ESA) و گزارش والدین است...');
+    bale_send_text($BALE_TOKEN, $chatId, '🎧 ویس کلاس دریافت شد! هوش مصنوعی در حال گوش دادن و آماده کردن گزارش جلسه و تکلیف است...');
     try {
         $bytes = bale_download_file($BALE_TOKEN, $fileId);
-        $studentHint = $caption ? "Student name: {$caption}. " : '';
-        $prompt = "You are an expert assistant for an Iranian online English teacher who teaches kids using the ESA (Engage - Study - Activate) teaching methodology. {$studentHint}"
-            . "Listen carefully to this recorded class audio (English/Persian) and return STRICTLY valid JSON:\n"
-            . '{"summaryFa":"خلاصه کوتاه و گرم کلاس به فارسی","topicsCovered":"موضوعات کار شده","esaNotes":"ارزیابی مراحل ESA به فارسی","vocabulary":[{"word":"Lion","meaning":"شیر","emoji":"🦁","phonetic":"/ˈlaɪ.ən/"}],"mistakesOrFocus":"نکات تمرینی مرحله Study به فارسی","homeworkKids":"تکلیف خلاقانه مرحله Activate برای کودک به فارسی همراه مثال انگلیسی","parentMessageFa":"پیام کامل و آماده ارسال برای والدین","parentMessageEn":"Warm concise parent message in English"}';
+        $studentHint = $caption ? "Student / session hint: {$caption}. " : '';
+        $prompt = teacher_audio_prompt($studentHint);
 
         $analysis = call_gemini_json($GEMINI_KEY, $GEMINI_MODEL, [
             ['inlineData' => ['mimeType' => $mimeType, 'data' => base64_encode($bytes)]],
             ['text' => $prompt],
         ]);
+        $formatted = format_teacher_report($analysis);
+        $analysis['formattedReport'] = $formatted;
+        $analysis['parentMessageFa'] = $formatted;
+        $analysis['homeworkKids'] = trim(($analysis['homeworkMain'] ?? '') . "\n" . ($analysis['homeworkExample'] ?? '') . "\n" . ($analysis['phonicsPractice'] ?? ''));
 
         save_voice_record($DATA_DIR, array_merge([
             'source' => 'bale',
@@ -192,18 +196,15 @@ if ($audioMeta) {
         foreach (($analysis['vocabulary'] ?? []) as $v) {
             $vocabLines .= '• ' . ($v['emoji'] ?? '📘') . ' ' . ($v['word'] ?? '') . ' (' . ($v['meaning'] ?? '') . ")\n";
         }
-        $reply = "✅ تحلیل کلاس (روش ESA) انجام شد!\n\n"
+        $reply = "✅ تحلیل داخلی معلم (روش ESA):\n\n"
             . "📖 خلاصه جلسه:\n" . ($analysis['summaryFa'] ?? '-') . "\n\n"
-            . "🧩 موضوعات:\n" . ($analysis['topicsCovered'] ?? '-') . "\n\n"
             . "🎯 ارزیابی مراحل ESA:\n" . ($analysis['esaNotes'] ?? '-') . "\n\n"
             . "🔤 واژگان کلیدی:\n" . ($vocabLines ?: '-') . "\n"
             . "📝 نکات تمرینی (Study):\n" . ($analysis['mistakesOrFocus'] ?? '-') . "\n\n"
-            . "🚀 تکلیف خلاقانه (Activate):\n" . ($analysis['homeworkKids'] ?? '-');
+            . "👇 پیام آماده زیر را مستقیم برای گروه/والدین فوروارد کنید:";
 
         bale_send_text($BALE_TOKEN, $chatId, $reply);
-        if (!empty($analysis['parentMessageFa'])) {
-            bale_send_text($BALE_TOKEN, $chatId, "📩 پیام آماده برای ارسال به والدین:\n\n" . $analysis['parentMessageFa']);
-        }
+        bale_send_text($BALE_TOKEN, $chatId, $formatted);
     } catch (Throwable $e) {
         bale_send_text($BALE_TOKEN, $chatId, '❌ خطا در تحلیل ویس کلاس: ' . $e->getMessage());
     }
